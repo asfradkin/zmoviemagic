@@ -1,5 +1,11 @@
 # Disney+ profile selection
 
+Powered-off startup follow-up, 2026-12-05: the user requested a local fix for a
+picker appearing after the original three checks finished. The helper now polls
+through its existing bounded window. The eight-second profile limit and overall
+15-second new-launch limit are unchanged. This revision has not been deployed or
+verified on the live TV; the live results below concern the earlier version.
+
 Live verification follow-up, 2026-11-24: the user applied the reviewed patch and
 reported **324 passed, 28 SDK warnings in 14.51s** from the full Ubuntu test suite.
 After the enable/validation/restart instructions, they confirmed automatic
@@ -29,7 +35,9 @@ navigation rules. Case matters: the configured name must match the displayed one
 `FireTVService._select_profile_after_launch()` is the only new device behavior:
 
 1. Do nothing when `DISNEY_PROFILE_NAME` is blank (the default).
-2. After delivering the existing movie launch, inspect the UI at most three times.
+2. After delivering the existing movie launch, repeatedly inspect fresh UI until
+   the recognized picker appears or the existing time window ends. Pause up to
+   half a second before each inspection; UI reads also consume the same budget.
 3. Only when the recognizer matches, send one fixed `input keyevent 23` (Select).
 4. Otherwise leave the TV unchanged so the remote remains available.
 
@@ -39,6 +47,9 @@ additional bounded eight-second best-effort profile check. Both paths keep the
 PlaybackService reservation throughout the check. Other launches are rejected as
 busy while it runs. This adds inspection time even if the profile picker does not
 appear. It is not run from catalog/status/health requests or Alexa help/open.
+Loading screens and unmatched captures no longer consume a fixed three-attempt
+allowance. No new inspection starts after the deadline. A probe or Select failure
+still stops the helper immediately, without retrying an uncertain operation.
 
 Each dump uses a backend-generated unique temporary TV file. The fixed command
 dumps XML, reads it and removes that same file. A failed or delayed dump cannot
@@ -53,6 +64,8 @@ launch or trigger the legacy reconnect/relaunch path. Logs distinguish
 `select_sent`, `not_detected` and `unconfirmed`. A Select command response is not
 proof of successful selection or on-screen playback. Existing Alexa speech and
 public API evidence remain unchanged.
+Normal expiration between completed, unmatched inspections logs `not_detected`;
+a timeout during an operation still logs `unconfirmed reason=TimeoutError`.
 
 ## Limits that keep this understandable
 
@@ -66,6 +79,17 @@ the short inspection/selection, because the displayed screen can change between
 its capture and the Select event.
 
 ## Local verification and deployment
+
+The startup regression tests use a simulated clock and fake ADB operations. They
+exercise pickers appearing three and seven seconds into startup through both
+launch paths, deadline exhaustion, unfocused/PIN screens, one launch and at most
+one Select, and continued serialization while inspection is active.
+Local verification, 2026-12-05: the new timing regressions failed against the
+three-attempt implementation, then passed after the polling change. The focused
+profile/launch/dispatcher/Alexa run passed **93 tests**. The full Windows suite,
+using `.venv/python.exe -B -m pytest -q -p no:cacheprovider` with isolated loopback
+access, passed **367 tests, 11 skipped, 25 upstream SDK warnings in 13.12s**.
+No production source, service configuration or live device was changed.
 
 The tests use fake ADB operations only. Check the new recognition, failures and
 concurrency plus existing launch/dispatcher regressions with the intended Python:
@@ -112,6 +136,9 @@ ordinary launch while Disney+ is already past the picker. Confirm unknown/PIN/
 unfocused screens remain unchanged and LAN/iPad use still works. Record actual
 on-screen outcomes separately from command-delivery logs. Mocked tests and the
 captured XML alone do not complete these live checks.
+For the startup revision, also test with the TV initially powered off and record
+the profile log outcome alongside observed selection and actual Luca playback.
+The bounded window can still miss a picker that arrives after its deadline.
 
 To disable, clear `DISNEY_PROFILE_NAME` in `.env` and restart the service during
 an approved change. The default-off path performs no profile inspection. Source

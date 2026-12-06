@@ -365,8 +365,13 @@ class FireTVService:
             budget = CommandBudget(8, self.timeout_seconds, clock)
             if launch_budget:
                 budget.deadline = min(budget.deadline, launch_budget.deadline)
-            for _ in range(3):
+            # Cold starts can show several loading screens before the picker.
+            # Keep probing through the window, rather than spending only three
+            # attempts early in startup. Never start a probe after the deadline.
+            while clock() < budget.deadline:
                 time.sleep(min(0.5, budget.remaining()))
+                if clock() >= budget.deadline:
+                    break
                 budget.remaining()
                 # Unique file per probe prevents a delayed/failed dump being mistaken
                 # for fresh UI. Cleanup runs on the TV after the dump/cat finishes.

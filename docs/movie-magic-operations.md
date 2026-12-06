@@ -177,7 +177,11 @@ it. An admin-computer IP change requires reviewing the narrow SSH allow rule.
 ## How profile selection works
 
 After the movie command is delivered, the optional helper reads a fresh screen
-description up to three times. It sends one Select event only if:
+description up to three times in the November 24 installation. The December 5
+local revision keeps checking through the same bounded window to catch a slower
+startup; deployment and powered-off TV verification of that revision are pending.
+See [the profile guide](disney-profile-selection.md). It sends one Select event
+only if:
 
 1. The screen belongs to Disney+ and is the recognized "Who's watching?" picker.
 2. Exactly one label says `Access zach's profile`.

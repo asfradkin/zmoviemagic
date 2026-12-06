@@ -1,5 +1,6 @@
 """Synthetic UI fixtures based on the supplied picker; all device work is fake."""
 from threading import Event
+from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
 import pytest
@@ -71,10 +72,27 @@ def test_disabled_profile_does_no_additional_device_work(monkeypatch):
 
 
 @pytest.fixture
-def profile_service(monkeypatch):
-    service = FireTVService("192.0.2.1", profile_name="zach")
-    monkeypatch.setattr("services.firetv_service.time.sleep", lambda seconds: None)
-    return service
+def profile_clock(monkeypatch):
+    now = [0.0]
+
+    def clock():
+        return now[0]
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    # Replace only FireTVService's clock; dispatcher synchronization stays real.
+    monkeypatch.setattr("services.firetv_service.time",
+                        SimpleNamespace(monotonic=clock, sleep=sleep))
+    monkeypatch.setattr("services.firetv_service.CommandBudget",
+                        lambda seconds, inactivity, clock=clock:
+                        CommandBudget(seconds, inactivity, clock))
+    return now
+
+
+@pytest.fixture
+def profile_service(profile_clock):
+    return FireTVService("192.0.2.1", profile_name="zach")
 
 
 def test_fresh_match_sends_exactly_one_select_and_no_launch(profile_service, monkeypatch, picker):
@@ -110,13 +128,79 @@ def test_late_picker_is_detected_but_each_dump_uses_a_new_file(profile_service, 
     assert calls[-1] == "input keyevent 23"
 
 
-def test_unrecognized_ui_has_three_probes_and_zero_input(profile_service, monkeypatch):
+@pytest.mark.parametrize("screen", ["loading", "unfocused", "pin"])
+def test_unrecognized_ui_polls_until_deadline_without_input(
+        profile_service, profile_clock, monkeypatch, picker, screen, caplog):
     calls = []
-    monkeypatch.setattr(profile_service, "_profile_shell", lambda command, budget: calls.append(command) or "<hierarchy/>")
-    profile_service._select_profile_after_launch()
-    assert len(calls) == 3
-    assert len(set(calls)) == 3
+    xml = {"loading": "<hierarchy/>",
+           "unfocused": picker.replace('focused="true"', 'focused="false"'),
+           "pin": picker.replace("Who's watching?", "Enter PIN")}[screen]
+    monkeypatch.setattr(profile_service, "_profile_shell", lambda command, budget: calls.append(command) or xml)
+    with caplog.at_level("INFO"):
+        profile_service._select_profile_after_launch()
+    assert profile_clock[0] == 8
+    assert len(calls) > 3
+    assert len(set(calls)) == len(calls)
     assert not any("input keyevent" in command for command in calls)
+    assert "action=not_detected" in caplog.text
+    assert "action=unconfirmed" not in caplog.text
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("picker_delay", [3.0, 7.0])
+def test_power_off_launch_waits_for_delayed_picker_without_relaunch(
+        profile_service, profile_clock, monkeypatch, picker, legacy, picker_delay):
+    probes, selections, launches = [], [], []
+
+    def inspect(command, budget):
+        budget.remaining()
+        if command == "input keyevent 23":
+            selections.append(profile_clock[0])
+            return ""
+        probes.append(command)
+        # UI captures also consume time while Disney+ is still starting.
+        profile_clock[0] += 0.1
+        budget.remaining()
+        return picker if profile_clock[0] >= picker_delay else "<hierarchy/>"
+
+    monkeypatch.setattr(profile_service, "_profile_shell", inspect)
+    if legacy:
+        monkeypatch.setattr(profile_service, "get_device", lambda: (object(), None))
+        monkeypatch.setattr(profile_service, "_shell", lambda device, command: launches.append(command))
+        assert profile_service.launch_movie("legacy-valid-not-in-catalog") == {"retried": False}
+    else:
+        connection = FakeConnection()
+        launches = connection.commands
+        monkeypatch.setattr(profile_service, "_get_budget_device", lambda *a, **k: FakeDevice(connection))
+        assert profile_service.launch_movie_bounded("luca-id") == {"connection": "connected"}
+    assert len(launches) == len(selections) == 1
+    assert picker_delay <= selections[0] < 8
+    assert len(probes) > 3
+    assert len(set(probes)) == len(probes)
+
+
+@pytest.mark.parametrize("remaining", [0, 0.25, 1, 8])
+def test_polling_stops_at_remaining_launch_deadline(
+        profile_service, profile_clock, monkeypatch, remaining, caplog):
+    budget = CommandBudget(15, 5, lambda: profile_clock[0])
+    profile_clock[0] = 15 - remaining
+    probes = []
+
+    def inspect(command, profile_budget):
+        assert profile_budget.deadline == 15
+        assert profile_clock[0] < 15
+        assert command.startswith("uiautomator dump ")
+        probes.append(profile_clock[0])
+        return "<hierarchy/>"
+
+    monkeypatch.setattr(profile_service, "_profile_shell", inspect)
+    with caplog.at_level("INFO"):
+        profile_service._select_profile_after_launch(budget)
+    assert profile_clock[0] == 15
+    assert "action=not_detected" in caplog.text
+    assert "action=unconfirmed" not in caplog.text
+    if remaining <= 0.5:
+        assert not probes
 
 
 @pytest.mark.parametrize("fail_at", [1, 2])
@@ -155,10 +239,11 @@ def test_profile_budget_never_exceeds_remaining_launch_deadline(profile_service,
     assert len(calls) == 1
 
 
-def test_profile_failure_does_not_reclassify_or_retry_delivered_launch(profile_service, monkeypatch):
+@pytest.mark.parametrize("failure", [OSError, TimeoutError])
+def test_profile_failure_does_not_reclassify_or_retry_delivered_launch(profile_service, monkeypatch, failure):
     connection = FakeConnection()
     monkeypatch.setattr(profile_service, "_get_budget_device", lambda *a, **k: FakeDevice(connection))
-    monkeypatch.setattr(profile_service, "_profile_shell", lambda *a: (_ for _ in ()).throw(OSError("private")))
+    monkeypatch.setattr(profile_service, "_profile_shell", lambda *a: (_ for _ in ()).throw(failure("private")))
     assert profile_service.launch_movie_bounded("luca-id") == {"connection": "connected"}
     assert len(connection.commands) == 1
 
@@ -178,19 +263,19 @@ def test_profile_configuration_is_validated(name):
         FireTVService("192.0.2.1", profile_name=name)
 
 
-def test_profile_name_is_data_and_never_shell_text(profile_service, monkeypatch, picker):
+def test_profile_name_is_data_and_never_shell_text(profile_service, profile_clock, monkeypatch, picker):
     profile_service.profile_name = "name; input keyevent 3"
     commands = []
     monkeypatch.setattr(profile_service, "_profile_shell", lambda command, budget: commands.append(command) or picker)
     profile_service._select_profile_after_launch()
-    assert len(commands) == 3
+    assert len(commands) > 3
+    assert profile_clock[0] == 8
     assert all(profile_service.profile_name not in command for command in commands)
 
 
-def test_profile_inspection_keeps_legacy_and_new_admission_serialized(tmp_path, monkeypatch):
+def test_profile_inspection_keeps_legacy_and_new_admission_serialized(tmp_path, monkeypatch, profile_clock):
     service = FireTVService("192.0.2.1", profile_name="zach")
     entered, release = Event(), Event()
-    monkeypatch.setattr("services.firetv_service.time.sleep", lambda seconds: None)
     monkeypatch.setattr(service, "_get_budget_device", lambda *a, **k: FakeDevice(FakeConnection()))
 
     def inspect(command, budget):
