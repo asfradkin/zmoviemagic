@@ -12,6 +12,7 @@ def client(movie_file, monkeypatch):
     monkeypatch.setenv("REMOTE_API_ENABLED", "false")
     monkeypatch.setenv("ALEXA_ENABLED", "false")
     monkeypatch.setenv("TABLET_API_ENABLED", "false")
+    monkeypatch.setenv("DISNEY_RESTART_ENABLED", "false")
     monkeypatch.setenv("API_TOKEN_FILE", "")
     monkeypatch.setenv("TMDB_API_KEY", "test-key")
     monkeypatch.setenv("MOVIES_FILE", str(movie_file))
@@ -83,6 +84,17 @@ def test_health_does_not_contact_firetv(client, monkeypatch):
     assert response.status_code == 200
     assert response.get_json() == {"status": "ok"}
     assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_restart_setting_is_wired_without_startup_device_operations(client, monkeypatch):
+    from app import create_app
+    from config import Config
+    from services.firetv_service import FireTVService
+
+    monkeypatch.setattr(Config, "DISNEY_RESTART_ENABLED", True)
+    monkeypatch.setattr(FireTVService, "find_adb", lambda: pytest.fail("Startup contacted ADB"))
+    configured = create_app(Config)
+    assert configured.extensions["firetv_service"].restart_enabled is True
 
 
 @pytest.mark.parametrize("error,code", [

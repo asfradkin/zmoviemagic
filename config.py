@@ -24,6 +24,7 @@ class Config:
     FIRE_TV_IP = os.environ.get("FIRE_TV_IP", "").strip()
     FIRE_TV_PORT = int(os.environ.get("FIRE_TV_PORT", "5555"))
     DISNEY_PROFILE_NAME = os.environ.get("DISNEY_PROFILE_NAME", "").strip()
+    DISNEY_RESTART_ENABLED = os.environ.get("DISNEY_RESTART_ENABLED", "false").lower() in ("1", "true", "yes")
     ADB_TIMEOUT_SECONDS = float(os.environ.get("ADB_TIMEOUT_SECONDS", "5"))
 
     TMDB_API_KEY = os.environ.get("TMDB_API_KEY", "").strip()

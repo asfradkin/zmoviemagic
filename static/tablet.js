@@ -50,13 +50,15 @@
     }
     // Recovery only queries status. A reload, timeout or network error never repeats POST.
     function createController(options) {
+        // Allow 15s for launch/profile handling, 15s for restart, plus HTTP margin.
+        var requestTimeoutMs = 35000;
         var active = false, pending = null, needsConfirmation = false, current = null, hidden = false, run = null;
         function emit(state) { if (options.onState) { options.onState(state, pending); } }
         function remember() { if (options.savePending) { try { options.savePending(pending); } catch (error) { /* Optional storage. */ } } }
         function begin(key, title, recovered) {
             if (active) { return; }
             active = true; options.onBusy(true);
-            var finished = false, deadline = options.now() + 20000, pollTimer, timeoutTimer, abort, polling = false;
+            var finished = false, deadline = options.now() + requestTimeoutMs, pollTimer, timeoutTimer, abort, polling = false;
             function finish(message, state, clearPending) {
                 if (finished) { return; }
                 finished = true; options.clearTimeout(timeoutTimer); options.clearTimeout(pollTimer);
@@ -103,7 +105,7 @@
             }
             run = { poll: poll };
             if (options.makeAbortController) { abort = options.makeAbortController(); }
-            timeoutTimer = options.setTimeout(function () { finish(uncertain, 'unknown'); }, 20000);
+            timeoutTimer = options.setTimeout(function () { finish(uncertain, 'unknown'); }, requestTimeoutMs);
             if (recovered) { options.onMessage('Checking the previous movie request. No new launch was sent.'); emit('queued'); poll(); return; }
             options.onMessage('Sending ' + (title || 'movie request') + ' to Fire TV…'); emit('submitting');
             var idempotencyKey;

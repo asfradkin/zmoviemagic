@@ -96,11 +96,15 @@ the same key/payload within the current boot/retention window. It must not offer
 automatic resubmission across a restart or expired key window.
 
 Poll the returned status URL on the same origin; reject other origins/paths.
-Use 500 ms initially, then 1 second, at most 20 seconds. Pause polling when hidden
+Use 500 ms initially, then 1 second, at most 35 seconds. Pause polling when hidden
 and query on resume; never interpret a stale request as current playback. On
-20-second timeout, retain an uncertainty panel and explicit "Check TV / Try again"
+35-second timeout, retain an uncertainty panel and explicit "Check TV / Try again"
 guidance. A deliberate new request needs a new key and confirmation that it can
 restart a movie. If status returns 404 after restart/expiry, do not replay.
+
+The December 5 restart extension increases this wait from 20 to 35 seconds to
+cover the optional 15-second post-launch restart stage plus HTTP margin. This
+changes neither one-activation play nor read-only recovery/no-replay behavior.
 
 Feature-detect AbortController; aborting browser fetch does not cancel backend
 delivery. Handle non-JSON/HTML, non-2xx and unexpected schemas without exposing

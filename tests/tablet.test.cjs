@@ -80,11 +80,11 @@ test('network error never retries POST or falls back to legacy GET', async () =>
     assert.equal(h.controller.isBusy(), false);
 });
 
-test('20-second timeout ignores a late acceptance', async () => {
+test('35-second timeout ignores a late acceptance', async () => {
     let complete;
     const h = harness([() => new Promise(resolve => { complete = resolve; })]);
     h.controller.play('luca');
-    await h.tick(20000);
+    await h.tick(35000);
     complete({ ok: true, status: 202, json: () => Promise.resolve({ request_id: requestId }) });
     await h.flush();
     await h.tick(1000);
@@ -92,16 +92,31 @@ test('20-second timeout ignores a late acceptance', async () => {
     assert.match(h.messages.at(-1), /may have reached/);
 });
 
-test('polling stops after 20 seconds without claiming delivery', async () => {
-    const h = harness([accepted(), ...Array.from({ length: 21 }, () => state('dispatching'))]);
+test('polling stops after 35 seconds without claiming delivery', async () => {
+    const h = harness([accepted(), ...Array.from({ length: 36 }, () => state('dispatching'))]);
     h.controller.play('luca');
     await h.flush();
     await h.tick(500);
-    for (let i = 0; i < 20; i++) { await h.tick(1000); }
+    for (let i = 0; i < 35; i++) { await h.tick(1000); }
     const count = h.calls.length;
     await h.tick(1000);
     assert.equal(h.calls.length, count);
     assert.match(h.messages.at(-1), /may have reached/);
+});
+
+test('a launch with restart can finish after 20 seconds without a second POST', async () => {
+    const h = harness([accepted(), state('dispatching'), state('dispatching'), state('command_sent')]);
+    h.controller.play('luca');
+    await h.flush();
+    await h.tick(500);
+    await h.tick(20000);
+    assert.equal(h.controller.isBusy(), true);
+    h.controller.play('moana');
+    await h.tick(9500);
+    assert.equal(h.controller.isBusy(), false);
+    assert.match(h.messages.at(-1), /Request sent/);
+    assert.doesNotMatch(h.messages.join(' '), /may have reached|playing/i);
+    assert.equal(h.calls.filter(call => call.options.method === 'POST').length, 1);
 });
 
 test('busy rejection is shown with no command retry', async () => {

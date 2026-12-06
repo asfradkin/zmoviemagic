@@ -206,6 +206,27 @@ class MovieService:
             None,
         )
 
+    def restart_title_for_id(self, disney_id):
+        """Only provide a title when the private ID and display title are unique.
+
+        Legacy IDs outside the catalog still launch, but cannot safely restart.
+        This also works for the legacy catalog schema without rewriting it.
+        """
+        if not self._loaded or not valid_id(disney_id):
+            return ""
+        matches = [movie for movie in self._movies if movie.get("id") == disney_id]
+        if len(matches) != 1:
+            return ""
+        title = matches[0].get("title")
+        if (not isinstance(title, str) or not title.strip() or len(title) > 256
+                or any(ord(char) < 32 for char in title)):
+            return ""
+        # Conservative collision check; aliases never supply a player identity.
+        if sum(normalize_name(movie.get("title", "")) == normalize_name(title)
+               for movie in self._movies if isinstance(movie.get("title"), str)) != 1:
+            return ""
+        return title.strip()
+
     def library(self):
         return [
             {

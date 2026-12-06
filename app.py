@@ -57,6 +57,7 @@ def create_app(config=Config):
         disney_package=config.DISNEY_PACKAGE,
         timeout_seconds=config.ADB_TIMEOUT_SECONDS,
         profile_name=getattr(config, "DISNEY_PROFILE_NAME", ""),
+        restart_enabled=getattr(config, "DISNEY_RESTART_ENABLED", False),
     )
     playback_service = PlaybackService(
         firetv_service=firetv_service,

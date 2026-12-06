@@ -1,5 +1,12 @@
 # Phase 5 — Alexa integration
 
+Restart follow-up, 2026-12-05: a separately requested, default-off startup
+extension now coordinates recognized player Restart/Play under the existing
+PlaybackService reservation for both Alexa and iPad requests. It adds no general
+control endpoint, model intent or new playback claim. See
+[restart design](../disney-restart.md); automatic production acceptance remains
+pending and the broader media-control roadmap below is unchanged.
+
 Profile follow-up, 2026-11-24: after successful play-only live checks, the user
 separately requested automatic selection of the fixed Disney+ profile `zach`.
 The captured Fire TV XML identifies its focused card on the profile picker. A

@@ -112,6 +112,16 @@ new-launch deadline, retry timed-out inspections or repeat uncertain input.
 Legacy launches preserve their response and launch contracts, with a separate
 15-second best-effort profile window. Serialization lasts through inspection.
 
+Restart extension, 2026-12-05: the separately requested, default-off
+`DISNEY_RESTART_ENABLED` feature adds one serialized post-launch stage with its
+own absolute 15-second deadline. New API job occupancy is therefore bounded by
+15 seconds for launch/profile plus 15 seconds for restart when enabled. It uses
+fresh known-player/title/focus recognition before Restart, and same-title paused
+zero before Play. Restart uncertainty does not alter established launch delivery
+or trigger replay. Existing public playback evidence remains unknown; additional
+restart evidence is sanitized in stage logs. Legacy unknown valid IDs still
+launch and skip restart. See [restart design](../disney-restart.md).
+
 Existing FireTVService may repeat a broken-connection launch. Preserve that
 behavior for legacy calls; new commands must distinguish setup failures before
 shell send (one reconnect allowed) from failures after shell send (unknown,

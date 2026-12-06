@@ -121,6 +121,7 @@ class PlaybackService:
                 raise APIError("movie_not_found", 404, "Movie not found.")
             if not valid_id(movie.get("id")):
                 raise APIError("movie_unavailable", 409, "This movie is unavailable.")
+            restart_title = self._restart_title(movie["id"])
             self._check_admission()
             if len(self._jobs) >= self.max_records or len(self._idempotency) >= self.max_records:
                 raise APIError("dispatcher_unavailable", 503, "Request history is full; try again after records expire.")
@@ -136,14 +137,14 @@ class PlaybackService:
             self._jobs[request_id] = {"public": public, "principal": principal, "terminal_at": None}
             self._idempotency[scope] = {"movie_key": movie_key, "request_id": request_id, "response": response}
             self._active = request_id
-            self._handoff.put_nowait((request_id, movie["id"]))
+            self._handoff.put_nowait((request_id, movie["id"], restart_title))
             logger.info("Command accepted principal=%s request_id=%s action=play", principal, request_id)
             return copy.deepcopy(response)
 
     def _run(self):
         while True:
             try:
-                request_id, provider_id = self._handoff.get(timeout=0.1)
+                request_id, provider_id, restart_title = self._handoff.get(timeout=0.1)
             except Empty:
                 with self._lock:
                     if self._closed:
@@ -157,6 +158,7 @@ class PlaybackService:
                     self._jobs[request_id]["public"]["command_state"] = "dispatching"
                 result = self.firetv_service.launch_movie_bounded(provider_id, budget_seconds=15)
                 state, connection = "command_sent", result.get("connection", "unknown")
+                self._restart_after_launch(restart_title)
             except DeliveryError as exc:
                 state, connection = exc.state, exc.connection
                 error = {"code": exc.code, "message": self._error_message(exc.code)}
@@ -182,6 +184,20 @@ class PlaybackService:
                 "command_rejected": "The Fire TV rejected the launch command.",
                 "delivery_unknown": "The request may have reached the TV. Check the screen before trying again."}.get(
                     code, "Delivery could not be established. Check the TV.")
+
+    def _restart_title(self, video_id):
+        if not getattr(self.firetv_service, "restart_enabled", False) or self.movie_service is None:
+            return ""
+        return self.movie_service.restart_title_for_id(video_id)
+
+    def _restart_after_launch(self, title):
+        if getattr(self.firetv_service, "restart_enabled", False):
+            # The launch already returned. Restart uncertainty must never relaunch it
+            # or reclassify its delivery. Keep the command reservation throughout.
+            try:
+                self.firetv_service.restart_movie(title)
+            except Exception as error:
+                logger.info("Disney restart action=unconfirmed reason=%s", type(error).__name__)
 
     def status(self, request_id=None, principal="lan-household"):
         with self._lock:
@@ -227,7 +243,9 @@ class PlaybackService:
             self._legacy_counts["accepted"] += 1
         started = self._clock()
         try:
+            restart_title = self._restart_title(video_id)
             result = self.firetv_service.launch_movie(video_id)
+            self._restart_after_launch(restart_title)
         finally:
             with self._lock:
                 self._active = None

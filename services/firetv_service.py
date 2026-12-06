@@ -16,6 +16,7 @@ from ppadb.device import Device
 from ppadb.protocol import Protocol
 
 from services.disney_profile import is_focused_profile
+from services.disney_restart import read_player
 
 
 logger = logging.getLogger(__name__)
@@ -137,7 +138,7 @@ class FireTVService:
 
     def __init__(
         self, host, port=5555, disney_package="com.disney.disneyplus",
-        timeout_seconds=5, profile_name="",
+        timeout_seconds=5, profile_name="", restart_enabled=False,
     ):
         self.host = host
         self.port = port
@@ -146,6 +147,9 @@ class FireTVService:
                 or any(ord(char) < 32 for char in profile_name)):
             raise ValueError("DISNEY_PROFILE_NAME must be at most 64 printable characters")
         self.profile_name = profile_name.strip()
+        if not isinstance(restart_enabled, bool):
+            raise ValueError("DISNEY_RESTART_ENABLED must be a boolean")
+        self.restart_enabled = restart_enabled
         self.timeout_seconds = float(timeout_seconds)
         if not math.isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
             raise ValueError("ADB_TIMEOUT_SECONDS must be a finite positive number")
@@ -354,6 +358,99 @@ class FireTVService:
             output = connection.read_all().decode("utf-8", errors="replace")
             budget.remaining()
             return output
+
+    def _restart_screen(self, budget):
+        # Reuse the bounded UI transport, but never reuse a previous capture file.
+        path = "/sdcard/zmm-restart-" + uuid4().hex + ".xml"
+        xml = self._profile_shell(
+            f"uiautomator dump {path} >/dev/null && cat {path}; rm -f {path}", budget)
+        return read_player(xml, self.disney_package)
+
+    def _restart_input(self, command, budget):
+        # UI reads may be silent for the whole window; key events retain the
+        # configured inactivity timeout and the same absolute restart deadline.
+        budget.remaining()
+        command_budget = CommandBudget(15, self.timeout_seconds, budget.clock)
+        command_budget.deadline = budget.deadline
+        output = self._profile_shell(command, command_budget)
+        if output.strip():
+            raise RuntimeError("Restart input was not acknowledged cleanly")
+
+    def restart_movie(self, expected_title):
+        """Best-effort post-launch stage, called under PlaybackService admission.
+
+        Each input stage runs once. An uncertain stage stops, including
+        after Pause or Select; never send a speculative Play or relaunch.
+        """
+        if not self.restart_enabled:
+            return "disabled"
+        if (not isinstance(expected_title, str) or not expected_title.strip()
+                or len(expected_title) > 256 or any(ord(c) < 32 for c in expected_title)):
+            logger.info("Disney restart action=skipped reason=no_unique_catalog_title")
+            return "skipped"
+        expected_title = expected_title.strip()
+        budget = CommandBudget(15, 15, time.monotonic)
+        started = budget.clock()
+        stage = "wait_player"
+
+        def finish(action, reason):
+            logger.info("Disney restart action=%s reason=%s stage=%s elapsed=%.3fs",
+                        action, reason, stage, budget.clock() - started)
+            return action
+
+        try:
+            # Only the known hidden, playing Disney+ player may receive Up/Up/Pause.
+            # Its hidden overlay has no title. Verify the title after revealing it,
+            # before selecting Restart. A visible title mismatch stops immediately.
+            while True:
+                budget.remaining()
+                screen = self._restart_screen(budget)
+                if screen and screen.title and screen.title != expected_title:
+                    return finish("skipped", "title_mismatch")
+                if screen and screen.controls_hidden and screen.state == "playing":
+                    if budget.deadline - budget.clock() < 8:
+                        return finish("skipped", "insufficient_time")
+                    stage = "first_up"
+                    self._restart_input("input keyevent 19", budget)
+                    # Keep the delay local. A remote sleep/command chain could
+                    # continue sending later keys after a transport timeout.
+                    time.sleep(min(1, budget.remaining()))
+                    budget.remaining()
+                    stage = "second_up"
+                    self._restart_input("input keyevent 19", budget)
+                    stage = "pause"
+                    self._restart_input("input keyevent 127", budget)
+                    break
+                if screen and screen.title == expected_title and screen.restart_focused:
+                    if screen.state == "playing":
+                        stage = "pause"
+                        self._restart_input("input keyevent 127", budget)
+                    break
+                time.sleep(min(0.5, budget.remaining()))
+
+            stage = "verify_restart"
+            screen = self._restart_screen(budget)
+            if (not screen or screen.title != expected_title or screen.state != "paused"
+                    or not screen.restart_focused or screen.position_seconds is None):
+                return finish("unconfirmed", "restart_not_recognized")
+
+            stage = "select"
+            self._restart_input("input keyevent 23", budget)
+            stage = "verify_beginning"
+            while True:
+                budget.remaining()
+                screen = self._restart_screen(budget)
+                if not screen or screen.title != expected_title or screen.state != "paused":
+                    return finish("unconfirmed", "beginning_not_recognized")
+                if screen.position_seconds is not None and screen.position_seconds <= 2:
+                    break
+                time.sleep(min(0.5, budget.remaining()))
+            stage = "play"
+            self._restart_input("input keyevent 126", budget)
+            return finish("play_sent", "paused_beginning_observed")
+        except Exception as error:
+            # Log only evidence/stage and exception class; never XML, IDs or titles.
+            return finish("unconfirmed", type(error).__name__)
 
     def _select_profile_after_launch(self, launch_budget=None):
         if not self.profile_name:

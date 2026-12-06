@@ -1,5 +1,19 @@
 # Phase 3 tablet implementation and verification
 
+## Restart timing follow-up, December 5, 2026
+
+The separately requested [restart feature](disney-restart.md) adds a bounded
+post-launch backend stage. The enhanced controller now waits at most 35 seconds
+instead of 20, and the template uses `tablet.js?v=6` with the existing CSS version
+5. All 20 controller tests and 14 headless Chrome checks passed, including a
+30-second job, one POST, timeout/late acceptance, focus, touch cancellation,
+200% text, AA contrast, 768x1024 portrait and 1024x768 landscape layouts.
+The full Python run passed 455 tests with 11 skips and 25 upstream SDK warnings.
+The legacy grid has no interaction or visual change. Physical iPad Safari,
+VoiceOver and automatic TV restart checks remain pending approved rollout.
+Historical timings and matching version-5 asset statements below describe prior
+revisions.
+
 ## Requested UI simplification
 
 The subsequent user-requested revision moves Refresh movies into the collapsed
@@ -51,7 +65,7 @@ tablet specification is Phase 3. Its remaining local UI work is implemented:
   to retain focus. Display sending, accepted, delivered, failed and uncertain
   feedback. `command_sent` never claims actual playback. Known device failures
   use fixed caregiver messages instead of displaying arbitrary server content.
-- Bound command feedback/polling to 20 seconds (first poll 500ms, then 1 second),
+- Bound command feedback/polling to 35 seconds (first poll 500ms, then 1 second),
   pause polling when hidden, and refresh catalog/known pending status on resume.
   Catalog refresh is bounded to 10 seconds. Failed/malformed refreshes preserve
   the loaded catalog and local preferences. Images use existing local fallback

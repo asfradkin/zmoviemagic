@@ -1,5 +1,13 @@
 # ZMovieMagic v2 implementation plan
 
+Restart follow-up, 2026-12-05: the user separately requested implementation after
+manual Coco tests verified Up/Up/Pause, recognized player Restart, Select and
+explicit Play. A default-off guarded backend restart stage is prepared locally
+for legacy/iPad and API/Alexa launches, retaining shared admission and launch
+contracts. It adds a separate bounded 15-second stage; enhanced tablet feedback
+now waits 35 seconds. See [restart design and rollout](docs/disney-restart.md).
+Automatic production/device acceptance and activation remain pending.
+
 Architecture documentation, November 25, 2026: [current architecture](docs/architecture.md)
 now describes the working household topology; [design decisions](docs/architecture-decisions.md)
 records the reasons, alternatives and tradeoffs. The previous baseline/target

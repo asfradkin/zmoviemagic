@@ -218,7 +218,7 @@ test('busy Retry-After lockout, delayed acceptance and feedback under 100ms', as
     } finally { await f.close(); }
 });
 
-test('20-second delayed response leaves uncertainty, ignores late acceptance and records no recent', async () => {
+test('35-second delayed response leaves uncertainty, ignores late acceptance and records no recent', async () => {
     let release;
     const f = await fixture({ clock: true, post: async route => {
         await new Promise(resolve => { release = resolve; });
@@ -227,7 +227,7 @@ test('20-second delayed response leaves uncertainty, ignores late acceptance and
     try {
         await play(f.page).click();
         await f.page.waitForFunction(() => document.querySelector('#request-status').textContent.includes('Sending'));
-        await f.page.clock.runFor(20001); await message(f.page, 'may have reached');
+        await f.page.clock.runFor(35001); await message(f.page, 'may have reached');
         release(); assert.equal(f.posts.length, 1); assert.equal(f.gets.length, 0);
         assert.equal(await f.page.evaluate(() => localStorage.getItem('zmm.tablet.v1')), null);
     } finally { if (release) release(); await f.close(); }

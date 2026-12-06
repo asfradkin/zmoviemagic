@@ -1,5 +1,11 @@
 # Movie Magic: current architecture
 
+Local follow-up, 2026-12-05: a default-off guarded restart stage is prepared under
+the user's separate implementation request. It runs inside the PlaybackService
+reservation after launch/profile handling and uses recognized player UI before
+Restart/Play. It is not yet deployed. See [restart design](disney-restart.md) for
+the additional 15-second stage, title checks, evidence and failure limits.
+
 Documented **November 25, 2026**, from the implementation and the household live
 checks recorded in this chat. This page describes the working deployment.
 For why each choice was made, see [design decisions](architecture-decisions.md).

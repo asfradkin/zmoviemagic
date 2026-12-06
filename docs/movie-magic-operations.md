@@ -1,5 +1,11 @@
 # Movie Magic: everyday use and maintenance
 
+Local restart follow-up, 2026-12-05: optional automatic restart from the beginning
+is prepared, default off and not deployed. See [restart behavior and rollout](disney-restart.md)
+for the `DISNEY_RESTART_ENABLED` setting, extra bounded stage, failure recovery
+and required automatic TV acceptance. Existing live results below concern launch
+and profile handling, not the new restart implementation.
+
 Working household setup, verified with the user on **November 24, 2026**.
 Start here when returning to this project. This is the current operating guide;
 older plans and verification entries also contain historical preparation steps.
