@@ -268,8 +268,70 @@ def test_verification_error_never_leaks_details(alexa_http, monkeypatch, caplog)
     def fail(*args):
         raise RuntimeError("TEST_PRIVATE_DIAGNOSTIC")
     monkeypatch.setattr(app.extensions["alexa_verifier"], "verify_body", fail)
-    response = post()
+    with caplog.at_level("INFO", logger="alexa.web"):
+        response = post()
     assert response.status_code == 400
+    assert "Alexa request stage=verify_signature status=400 reason=RuntimeError" in caplog.text
     assert "TEST_PRIVATE_DIAGNOSTIC" not in response.text + caplog.text
     assert OWNER not in response.text + caplog.text
     assert calls == []
+
+
+@pytest.mark.parametrize("case,stage,status,reason", [
+    ("headers", "signature_headers", 400, "missing_or_invalid"),
+    ("event", "parse_event", 400, "ValueError"),
+    ("identity", "authorize_owner", 403, "identity_mismatch"),
+    ("success", "conversation", 200, "response_ready"),
+])
+def test_sanitized_stages_distinguish_alexa_response_failures(alexa_http, caplog, case, stage, status, reason):
+    _, app, post, calls, _ = alexa_http
+    event = alexa_event()
+    if case == "identity":
+        event["session"]["user"] = {"userId": "amzn1.ask.account.PRIVATE_OTHER_OWNER"}
+    with caplog.at_level("INFO", logger="alexa.web"):
+        if case == "headers":
+            response = post(headers={"Signature-256": ""})
+        elif case == "event":
+            response = post(raw='{"private_payload":"PRIVATE_BODY_VALUE"}')
+        else:
+            response = post(event)
+    assert response.status_code == status
+    assert f"Alexa request stage={stage} status={status} reason={reason}" in caplog.text
+    assert all(private not in caplog.text for private in (
+        OWNER, SKILL, CERT_URL, "PRIVATE_OTHER_OWNER", "PRIVATE_BODY_VALUE", "voice-event-1"))
+    if case != "success":
+        assert calls == []
+
+
+def test_verification_timeout_and_busy_log_different_stages(alexa_http, monkeypatch, caplog):
+    _, app, post, calls, _ = alexa_http
+    entered, release = Event(), Event()
+
+    def blocked(*args):
+        entered.set()
+        assert release.wait(3)
+
+    monkeypatch.setattr(app.extensions["alexa_verifier"], "verify_body", blocked)
+    executor = app.extensions["alexa_executor"]
+    real_submit = executor.submit
+
+    def submit(*args):
+        future = real_submit(*args)
+
+        def immediate_timeout(timeout=None):
+            assert entered.wait(1)
+            raise FutureTimeout()
+
+        monkeypatch.setattr(future, "result", immediate_timeout)
+        return future
+
+    monkeypatch.setattr(executor, "submit", submit)
+    try:
+        with caplog.at_level("INFO", logger="alexa.web"):
+            assert post().status_code == 503
+            assert post().status_code == 503
+        assert "stage=verify_signature status=503 reason=verification_timeout" in caplog.text
+        assert "stage=verification_slot status=503 reason=busy" in caplog.text
+        assert calls == []
+    finally:
+        release.set()

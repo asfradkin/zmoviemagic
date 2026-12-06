@@ -1,9 +1,16 @@
 # Disney+ restart from the beginning
 
-Local implementation, December 5, 2026. The user separately requested this
-feature after testing the individual actions on Coco. Source changes are prepared
-locally; production installation, enabling the setting, service restart and
-automatic end-to-end TV acceptance have not been performed.
+Deployment follow-up, December 5, 2026: the user installed commit `5434a9f` on the
+server and restarted it. Their configuration check reported
+`restart_enabled: False`, explaining why the new restart stage did not run.
+Instructions to back up the protected configuration, enable the flag and restart
+have been supplied. Actual activation and automatic end-to-end TV acceptance
+remain unconfirmed. The simultaneous Alexa skill-response error is being
+investigated separately; see [safe stage diagnostics](alexa-setup.md#diagnosing-a-skill-response-error).
+
+The user separately requested implementation after testing the individual
+actions on Coco. The manual evidence below remains distinct from automatic
+acceptance of the deployed implementation.
 
 ## Device evidence
 

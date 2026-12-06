@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import hmac
 import json
+import logging
 import os
 import re
 from threading import BoundedSemaphore
@@ -12,6 +13,14 @@ from flask import jsonify, request
 
 from alexa.skill import handle_request
 from services.playback_service import APIError
+
+
+logger = logging.getLogger(__name__)
+
+
+def log_result(stage, status, reason):
+    """Fixed stage/status plus a reason code or exception class, never request data."""
+    logger.info("Alexa request stage=%s status=%d reason=%s", stage, status, reason)
 
 
 def validate_settings(config):
@@ -108,40 +117,59 @@ def register_alexa(app, config):
         except APIError as error:
             return jsonify(error.body()), 429, {"Retry-After": str(error.retry_after)}
         if (request.query_string or request.environ.get("RAW_URI", request.environ.get("REQUEST_URI", "/alexa")) != "/alexa"):
+            log_result("route", 400, "invalid_uri")
             return jsonify({"error": "invalid_request"}), 400
         if request.mimetype != "application/json":
+            log_result("content_type", 415, "unsupported_media_type")
             return jsonify({"error": "unsupported_media_type"}), 415
         if request.content_length is not None and request.content_length > 32768:
+            log_result("body", 413, "request_too_large")
             return jsonify({"error": "request_too_large"}), 413
         headers = {name: request.headers.get(name, "") for name in ("Signature-256", "SignatureCertChainUrl")}
         if any(not value or len(value) > 2048 or "," in value for value in headers.values()):
+            log_result("signature_headers", 400, "missing_or_invalid")
             return jsonify({"error": "invalid_request"}), 400
         if not slot.acquire(blocking=False):
+            log_result("verification_slot", 503, "busy")
             return jsonify({"error": "verification_busy"}), 503, {"Retry-After": "1"}
         future = None
+        stage = "read_body"
         try:
             raw = request.stream.read(32769)
             if len(raw) > 32768:
+                log_result("body", 413, "request_too_large")
                 return jsonify({"error": "request_too_large"}), 413
+            stage = "parse_event"
             raw = raw.decode("utf-8")
             event = read_event(raw)
             # The worker can only verify. A late completion can NEVER launch a movie.
+            stage = "verify_signature"
             future = executor.submit(verifier.verify_body, headers, raw)
             future.add_done_callback(lambda done: slot.release())
             future.result(timeout=4)
             # Certificate retrieval may have crossed the freshness boundary.
+            stage = "recheck_freshness"
             event = read_event(raw)
+            stage = "authorize_owner"
             if not authorized(event, config.ALEXA_SKILL_ID, config.ALEXA_USER_ID):
+                log_result(stage, 403, "identity_mismatch")
                 return jsonify({"error": "forbidden"}), 403
+            stage = "request_limit"
             limiter.consume("request", principal)
-            return jsonify(handle_request(event, app.extensions["movie_service"],
-                                          app.extensions["playback_service"], principal, limiter))
+            stage = "conversation"
+            response = jsonify(handle_request(event, app.extensions["movie_service"],
+                                              app.extensions["playback_service"], principal, limiter))
+            log_result(stage, 200, "response_ready")
+            return response
         except FutureTimeout:
+            log_result(stage, 503, "verification_timeout")
             return jsonify({"error": "verification_unavailable"}), 503
         except APIError as error:
+            log_result(stage, error.status, "request_rejected")
             return jsonify(error.body()), error.status, {"Retry-After": str(error.retry_after)}
-        except Exception:
+        except Exception as error:
             # Never emit SDK errors, certificate URLs, raw events or account IDs.
+            log_result(stage, 400, type(error).__name__)
             return jsonify({"error": "invalid_request"}), 400
         finally:
             if future is None:

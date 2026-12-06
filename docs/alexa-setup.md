@@ -10,6 +10,55 @@ Alexa remains disabled by default in source for new installations. This document
 explains the code and reconstruction steps; the [verification record](alexa-verification.md)
 distinguishes tested behavior from remaining broader roadmap checks.
 
+## Diagnosing a skill-response error
+
+The endpoint now logs `Alexa request stage=... status=... reason=...` at INFO.
+Reasons are fixed codes or exception class names, never exception messages,
+headers, signatures, bodies, certificate URLs, account IDs or spoken movie names.
+The existing global request limiter runs before these logs; rejected requests
+that exceed that limiter are not individually logged. Authentication, wire
+responses, verification deadlines and command admission are unchanged.
+
+After one intentional Alexa request, inspect the bounded result log:
+
+```bash
+sudo journalctl -u zmoviemagic --since "5 minutes ago" --no-pager -n 30 --grep 'Alexa request'
+```
+
+| Stage/status | Meaning |
+|---|---|
+| `signature_headers`, 400 | Required signing headers are missing or malformed |
+| `parse_event`, 400 | Body/event, locale or timestamp validation failed |
+| `verify_signature`, 400 | Certificate/signature verification raised the named exception class |
+| `verify_signature`, 503 | Verification timed out; no launch was admitted |
+| `verification_slot`, 503 | A previous verification still occupies the one bounded slot |
+| `recheck_freshness`, 400 | The event failed freshness/shape checks after verification |
+| `authorize_owner`, 403 | Verified request identities did not match configured household identities |
+| `request_limit`, 429 | The verified caller hit its request limit |
+| `conversation`, 200 | A skill response was prepared; this does not prove command delivery or playback |
+
+No result line does not prove that Amazon sent no request: an earlier host/route
+guard, proxy, rate limit, or uncompleted body read can stop before this logging.
+Use the existing TLS/edge checks and confirm the reviewed source was loaded.
+Do not disable signature/owner verification or turn on raw HTTP debugging.
+
+Diagnostic preparation, December 5, 2026: the user reported Alexa's generic skill
+response error after deploying restart commit `5434a9f`. Server checks reported
+Alexa enabled, restart disabled and an NTP-synchronized clock. The supplied logs
+contained LAN launch delivery/profile-inspection timeouts, but no admitted Alexa
+launch. Read-only HTTPS checks returned the expected root 404 and unsigned Alexa
+POST 400. Those checks establish reachability from the checking PC and correct
+unsigned rejection, not successful Amazon-signed requests or a diagnosis of the
+reported failure. Caddy startup local-CA/OCSP/formatting warnings alone did not
+identify the cause. The stage logs are intended to collect that missing evidence.
+
+Local diagnostic verification: **460 passed, 11 skipped, 31 upstream SDK warnings
+in 10.74s** using `.venv/python.exe -B -m pytest -q -p no:cacheprovider` with
+isolated loopback access. Focused Alexa checks passed 64 tests. New checks cover
+header/event rejection, signature failure/timeout, a busy verification slot,
+identity mismatch, successful response preparation and redaction. This verifies
+the logging update locally, not a fix or live diagnosis of the Alexa failure.
+
 ## Start with the conversation
 
 Read [`alexa/skill.py`](../alexa/skill.py) first. The important function is
