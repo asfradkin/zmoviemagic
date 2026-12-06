@@ -360,15 +360,21 @@ class FireTVService:
             return
         # Keep this best-effort helper outside the launch's retry/error decision:
         # the movie command was already delivered, even if profile inspection fails.
+        clock = launch_budget.clock if launch_budget else time.monotonic
+        started = clock()
+        stage, probes = "wait", 0
         try:
-            clock = launch_budget.clock if launch_budget else time.monotonic
-            budget = CommandBudget(8, self.timeout_seconds, clock)
+            # A cold UI capture can be silent while Disney+ initializes. Give
+            # inspection the remaining absolute launch window, without applying
+            # the ordinary ADB inactivity timeout or a shorter eight-second cap.
+            budget = CommandBudget(15, 15, clock)
             if launch_budget:
                 budget.deadline = min(budget.deadline, launch_budget.deadline)
             # Cold starts can show several loading screens before the picker.
             # Keep probing through the window, rather than spending only three
             # attempts early in startup. Never start a probe after the deadline.
             while clock() < budget.deadline:
+                stage = "wait"
                 time.sleep(min(0.5, budget.remaining()))
                 if clock() >= budget.deadline:
                     break
@@ -377,13 +383,23 @@ class FireTVService:
                 # for fresh UI. Cleanup runs on the TV after the dump/cat finishes.
                 path = "/sdcard/zmm-profile-" + uuid4().hex + ".xml"
                 command = f"uiautomator dump {path} >/dev/null && cat {path}; rm -f {path}"
+                stage = "inspect"
+                probes += 1
                 xml = self._profile_shell(command, budget)
                 if is_focused_profile(xml, self.profile_name, self.disney_package):
                     # One fixed Select event, only after a fresh focused-card match.
                     # A lost response is ambiguous; never repeat this press or launch.
-                    self._profile_shell("input keyevent 23", budget)
-                    logger.info("Disney profile action=select_sent")
+                    stage = "select"
+                    select_budget = CommandBudget(15, self.timeout_seconds, clock)
+                    select_budget.deadline = budget.deadline
+                    self._profile_shell("input keyevent 23", select_budget)
+                    logger.info("Disney profile action=select_sent probes=%d elapsed=%.3fs",
+                                probes, clock() - started)
                     return
-            logger.info("Disney profile action=not_detected")
+            logger.info("Disney profile action=not_detected probes=%d elapsed=%.3fs",
+                        probes, clock() - started)
         except Exception as error:
-            logger.info("Disney profile action=unconfirmed reason=%s", type(error).__name__)
+            logger.info("Disney profile action=unconfirmed reason=%s stage=%s probes=%d "
+                        "elapsed=%.3fs deadline_exhausted=%s",
+                        type(error).__name__, stage, probes, clock() - started,
+                        "true" if clock() >= budget.deadline else "false")

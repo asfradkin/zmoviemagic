@@ -138,7 +138,7 @@ def test_unrecognized_ui_polls_until_deadline_without_input(
     monkeypatch.setattr(profile_service, "_profile_shell", lambda command, budget: calls.append(command) or xml)
     with caplog.at_level("INFO"):
         profile_service._select_profile_after_launch()
-    assert profile_clock[0] == 8
+    assert profile_clock[0] == 15
     assert len(calls) > 3
     assert len(set(calls)) == len(calls)
     assert not any("input keyevent" in command for command in calls)
@@ -147,7 +147,7 @@ def test_unrecognized_ui_polls_until_deadline_without_input(
 
 
 @pytest.mark.parametrize("legacy", [False, True])
-@pytest.mark.parametrize("picker_delay", [3.0, 7.0])
+@pytest.mark.parametrize("picker_delay", [3.0, 7.0, 11.0, 13.0])
 def test_power_off_launch_waits_for_delayed_picker_without_relaunch(
         profile_service, profile_clock, monkeypatch, picker, legacy, picker_delay):
     probes, selections, launches = [], [], []
@@ -174,12 +174,12 @@ def test_power_off_launch_waits_for_delayed_picker_without_relaunch(
         monkeypatch.setattr(profile_service, "_get_budget_device", lambda *a, **k: FakeDevice(connection))
         assert profile_service.launch_movie_bounded("luca-id") == {"connection": "connected"}
     assert len(launches) == len(selections) == 1
-    assert picker_delay <= selections[0] < 8
+    assert picker_delay <= selections[0] < 15
     assert len(probes) > 3
     assert len(set(probes)) == len(probes)
 
 
-@pytest.mark.parametrize("remaining", [0, 0.25, 1, 8])
+@pytest.mark.parametrize("remaining", [0, 0.25, 1, 8, 15])
 def test_polling_stops_at_remaining_launch_deadline(
         profile_service, profile_clock, monkeypatch, remaining, caplog):
     budget = CommandBudget(15, 5, lambda: profile_clock[0])
@@ -203,6 +203,82 @@ def test_polling_stops_at_remaining_launch_deadline(
         assert not probes
 
 
+@pytest.mark.parametrize("launch_elapsed,ui_delay,selected", [
+    (0, 6, True), (4, 6, True), (4, 10, True),
+    (4, 12, False), (0, 16, False),
+])
+def test_slow_ui_read_uses_remaining_deadline_without_relaunch(
+        profile_service, profile_clock, monkeypatch, picker, caplog,
+        launch_elapsed, ui_delay, selected):
+    connections, select_timeouts = [], []
+
+    def device(budget, **kwargs):
+        class TimedConnection(FakeConnection):
+            def read_all(self):
+                command = self.commands[-1]
+                if command.startswith("shell:input keyevent 224"):
+                    profile_clock[0] += launch_elapsed
+                    budget.remaining()
+                    return b"Starting: Intent"
+                if command.startswith("shell:uiautomator dump "):
+                    allowance = budget.remaining()
+                    # A cold UI capture can be silent longer than the ordinary
+                    # five-second ADB inactivity timeout. Honor the actual budget.
+                    if ui_delay >= allowance:
+                        profile_clock[0] += allowance
+                        raise TimeoutError("private UI data must not be logged")
+                    profile_clock[0] += ui_delay
+                    budget.remaining()
+                    return picker.encode()
+                assert command == "shell:input keyevent 23"
+                select_timeouts.append(budget.remaining())
+                return b""
+
+        connection = TimedConnection()
+        connections.append(connection)
+        return FakeDevice(connection)
+
+    monkeypatch.setattr(profile_service, "_get_budget_device", device)
+    with caplog.at_level("INFO"):
+        assert profile_service.launch_movie_bounded("luca-id") == {"connection": "connected"}
+    commands = [command for connection in connections for command in connection.commands]
+    assert sum(command.startswith("shell:input keyevent 224") for command in commands) == 1
+    assert sum(command.startswith("shell:uiautomator dump ") for command in commands) == 1
+    assert commands.count("shell:input keyevent 23") == int(selected)
+    assert all(connection.closed for connection in connections)
+    assert profile_clock[0] <= 15
+    assert "private UI" not in caplog.text
+    if selected:
+        assert select_timeouts and 0 < select_timeouts[0] <= profile_service.timeout_seconds
+        assert "action=select_sent" in caplog.text
+    else:
+        assert profile_clock[0] == 15
+        assert "action=unconfirmed reason=TimeoutError" in caplog.text
+        assert "stage=inspect" in caplog.text
+        assert "deadline_exhausted=true" in caplog.text
+
+
+def test_select_retains_configured_inactivity_timeout(
+        profile_service, profile_clock, monkeypatch, picker):
+    profile_service.timeout_seconds = 1.25
+    launch_budget = CommandBudget(13, 1.25, lambda: profile_clock[0])
+    calls = []
+
+    def shell(command, budget):
+        calls.append(command)
+        assert budget.deadline == 13
+        if command.startswith("uiautomator dump "):
+            assert budget.inactivity == 15
+            return picker
+        assert command == "input keyevent 23"
+        assert budget.inactivity == 1.25
+        return ""
+
+    monkeypatch.setattr(profile_service, "_profile_shell", shell)
+    profile_service._select_profile_after_launch(launch_budget)
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize("fail_at", [1, 2])
 def test_uncertain_probe_or_select_is_never_repeated(profile_service, monkeypatch, picker, fail_at, caplog):
     calls = []
@@ -219,6 +295,8 @@ def test_uncertain_probe_or_select_is_never_repeated(profile_service, monkeypatc
     assert len(calls) == fail_at
     assert "private UI" not in caplog.text
     assert "unconfirmed" in caplog.text
+    assert ("stage=inspect" if fail_at == 1 else "stage=select") in caplog.text
+    assert "deadline_exhausted=false" in caplog.text
 
 
 def test_profile_budget_never_exceeds_remaining_launch_deadline(profile_service, monkeypatch, picker):
@@ -269,7 +347,7 @@ def test_profile_name_is_data_and_never_shell_text(profile_service, profile_cloc
     monkeypatch.setattr(profile_service, "_profile_shell", lambda command, budget: commands.append(command) or picker)
     profile_service._select_profile_after_launch()
     assert len(commands) > 3
-    assert profile_clock[0] == 8
+    assert profile_clock[0] == 15
     assert all(profile_service.profile_name not in command for command in commands)
 
 

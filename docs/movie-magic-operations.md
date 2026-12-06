@@ -178,10 +178,11 @@ it. An admin-computer IP change requires reviewing the narrow SSH allow rule.
 
 After the movie command is delivered, the optional helper reads a fresh screen
 description up to three times in the November 24 installation. The December 5
-local revision keeps checking through the same bounded window to catch a slower
-startup; deployment and powered-off TV verification of that revision are pending.
-See [the profile guide](disney-profile-selection.md). It sends one Select event
-only if:
+polling revision `9485d60` is now confirmed installed. A powered-off launch still
+timed out during profile inspection; the next warm Alexa request selected the
+profile and played the movie. A further local timeout revision is prepared but
+not deployed; see [the profile guide](disney-profile-selection.md).
+It sends one Select event only if:
 
 1. The screen belongs to Disney+ and is the recognized "Who's watching?" picker.
 2. Exactly one label says `Access zach's profile`.
@@ -194,8 +195,13 @@ The original pending movie continues after selecting the profile.
 
 Inspection is bounded to eight seconds, within the new launch's existing overall
 15-second budget. The legacy launch path gets a separate bounded eight-second
-profile check. Other launches can report busy during inspection. No profile work
-runs when `DISNEY_PROFILE_NAME` is blank. See [the profile guide](disney-profile-selection.md).
+profile check in `9485d60`. The prepared revision uses the remaining overall
+15-second budget for inspection, allowing a silent capture to take longer than
+the usual five-second inactivity timeout. Launch delivery and Select keep their
+configured inactivity timeout. Legacy profile checks get a separate 15-second
+window. The revised logs include probe count, helper elapsed time, and, on error,
+stage and whether the absolute deadline expired. Other launches can report busy
+during inspection. No profile work runs when `DISNEY_PROFILE_NAME` is blank.
 
 ## Useful checks: safe to run without launching a movie
 

@@ -1,10 +1,26 @@
 # Disney+ profile selection
 
+Cold-start timeout follow-up, 2026-12-05: the user confirmed the server is running
+`9485d60`. The first Alexa attempt logged a profile `TimeoutError` with total job
+elapsed time 12.115 seconds; the next logged `select_sent` at 7.199 seconds and the
+user confirmed actual playback. This establishes a cold-start failure with a
+working warm selection, but the old log cannot distinguish the eight-second
+profile deadline from the ordinary ADB inactivity timeout.
+
+The prepared local revision addresses both limits: profile inspection may use
+the time remaining in the existing 15-second new-launch deadline, including a
+silent UI read longer than the ordinary five-second inactivity timeout. It does
+not extend the total new-launch deadline or retry a timed-out operation. Select
+still uses the configured ADB inactivity timeout within that same deadline.
+Legacy profile inspection gets a separate, bounded 15-second window. This new
+revision has not been deployed or verified on the live TV.
+
 Powered-off startup follow-up, 2026-12-05: the user requested a local fix for a
 picker appearing after the original three checks finished. The helper now polls
 through its existing bounded window. The eight-second profile limit and overall
-15-second new-launch limit are unchanged. This revision has not been deployed or
-verified on the live TV; the live results below concern the earlier version.
+15-second new-launch limit were unchanged in that revision. The later server
+output above confirms its installation and records its remaining cold-start
+failure; the November live results below concern the earlier version.
 
 Live verification follow-up, 2026-11-24: the user applied the reviewed patch and
 reported **324 passed, 28 SDK warnings in 14.51s** from the full Ubuntu test suite.
@@ -41,12 +57,12 @@ navigation rules. Case matters: the configured name must match the displayed one
 3. Only when the recognizer matches, send one fixed `input keyevent 23` (Select).
 4. Otherwise leave the TV unchanged so the remote remains available.
 
-The helper uses up to eight seconds, within the new API launch's existing total
-15-second command budget. Legacy launches retain their contract and use an
-additional bounded eight-second best-effort profile check. Both paths keep the
-PlaybackService reservation throughout the check. Other launches are rejected as
-busy while it runs. This adds inspection time even if the profile picker does not
-appear. It is not run from catalog/status/health requests or Alexa help/open.
+The helper uses the new API launch's remaining total 15-second command budget.
+Legacy launches retain their response/launch contract and use an additional
+bounded 15-second best-effort profile check. Both paths keep the PlaybackService
+reservation throughout the check. Other launches are rejected as busy while it
+runs. This can keep the slot busy longer when no profile picker appears. It is
+not run from catalog/status/health requests or Alexa help/open.
 Loading screens and unmatched captures no longer consume a fixed three-attempt
 allowance. No new inspection starts after the deadline. A probe or Select failure
 still stops the helper immediately, without retrying an uncertain operation.
@@ -58,6 +74,14 @@ applies the existing deadline/socket bounds. A remote dump may finish its cleanu
 after a local timeout; it sends no selection after that timeout. No raw XML,
 profile names, provider IDs or raw exception text are logged by this helper.
 
+Inspection has a dedicated inactivity allowance of 15 seconds, always clipped
+by its absolute deadline. A fresh UI dump can otherwise exhaust the normal
+five-second ADB inactivity allowance during startup, even when time remains in
+the launch budget. This is a narrow exception for profile inspection, justified
+by the observed cold-start timeout. Launch delivery and Select retain configured
+ADB inactivity limits. There are no background timeout threads or new retries;
+connections still close on failure and output remains capped at 64 KiB.
+
 The helper never repeats a possibly delivered Select event or movie launch.
 Profile errors do not turn an already-delivered movie command into a failed
 launch or trigger the legacy reconnect/relaunch path. Logs distinguish
@@ -66,6 +90,11 @@ proof of successful selection or on-screen playback. Existing Alexa speech and
 public API evidence remain unchanged.
 Normal expiration between completed, unmatched inspections logs `not_detected`;
 a timeout during an operation still logs `unconfirmed reason=TimeoutError`.
+All outcomes now include the probe count and profile-helper elapsed time. Errors
+also include `stage=wait|inspect|select` and `deadline_exhausted=true|false`.
+Elapsed time here starts after launch delivery, unlike PlaybackService's total
+job elapsed time. `deadline_exhausted=false` reports only that time remained in
+the absolute window; the sanitized exception class identifies the error type.
 
 ## Limits that keep this understandable
 
@@ -81,10 +110,22 @@ its capture and the Select event.
 ## Local verification and deployment
 
 The startup regression tests use a simulated clock and fake ADB operations. They
-exercise pickers appearing three and seven seconds into startup through both
-launch paths, deadline exhaustion, unfocused/PIN screens, one launch and at most
-one Select, and continued serialization while inspection is active.
-Local verification, 2026-12-05: the new timing regressions failed against the
+exercise pickers appearing three, seven, eleven and thirteen seconds into startup
+through both launch paths, silent six- and ten-second UI captures after a slow
+launch, absolute deadline exhaustion, the configured Select timeout, unfocused/
+PIN screens, one launch and at most one Select, and continued serialization while
+inspection is active. Slow captures that exceed the total deadline still send no
+Select, close their connection and do not repeat the launch or inspection.
+
+Cold-start timeout revision verification, 2026-12-05: the new silent-read and
+late-picker regressions failed against `9485d60`, then passed after this change.
+The focused profile/launch/dispatcher/Alexa run passed **104 tests**. The full
+Windows suite using `.venv/python.exe -B -m pytest -q -p no:cacheprovider` with
+isolated loopback access passed **378 tests, 11 skipped, 25 upstream SDK warnings
+in 10.79s**. The source secret scan reported zero findings. Deployment and actual
+powered-off TV acceptance of this timeout revision remain pending.
+
+Earlier polling verification, 2026-12-05: the new timing regressions failed against the
 three-attempt implementation, then passed after the polling change. The focused
 profile/launch/dispatcher/Alexa run passed **93 tests**. The full Windows suite,
 using `.venv/python.exe -B -m pytest -q -p no:cacheprovider` with isolated loopback

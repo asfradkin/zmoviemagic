@@ -101,6 +101,17 @@ and freeing its slot: that could overlap a later command. If dispatch had begun,
 budget expiry is unknown. Preserve existing legacy timeout behavior. Include
 slow-trickle output and budget-exhaustion fixtures in FireTVService tests.
 
+Profile-inspection revision, 2026-12-05: after launch delivery, the optional
+recognized-profile helper may use the remaining absolute 15-second deadline for
+its UI inspection transport, including silent reads longer than the configured
+ADB inactivity limit. The observed cold-start profile timeout and successful
+warm follow-up justify this narrow inspection exception; see
+[profile selection](../disney-profile-selection.md). Launch delivery and Select
+retain configured inactivity limits. The helper does not extend the overall
+new-launch deadline, retry timed-out inspections or repeat uncertain input.
+Legacy launches preserve their response and launch contracts, with a separate
+15-second best-effort profile window. Serialization lasts through inspection.
+
 Existing FireTVService may repeat a broken-connection launch. Preserve that
 behavior for legacy calls; new commands must distinguish setup failures before
 shell send (one reconnect allowed) from failures after shell send (unknown,
